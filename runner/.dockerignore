@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!entrypoint.py
+!recipes/
+!recipes/*.py
+recipes/__pycache__/
+!Dockerfile
