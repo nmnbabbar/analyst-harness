@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from analyst.cli import main
 from analyst.sandbox.docker import SandboxError
 from analyst.sandbox.service import ExecutionService
 from analyst.storage.artifacts import ArtifactStore, StorageError
@@ -11,9 +10,8 @@ from analyst.tools.registry import TOOLS, lookup, register
 from analyst.tools.results import unpack
 
 
-def test_discovery_and_arguments(capsys):
-    assert main(["tools"]) == 0
-    catalog = json.loads(capsys.readouterr().out)
+def test_discovery_and_arguments():
+    catalog = [tool.catalog_entry() for tool in TOOLS.values()]
     assert {item["name"] for item in catalog} == set(TOOLS)
     with pytest.raises(ValueError):
         register(TOOLS["aggregate"], TOOLS["aggregate"])

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from analyst.contracts.plan import AnalysisPlan
 from analyst.tools.arguments import Column
 
-OPERATIONS = ("sum", "count", "mean", "min", "max", "spikes")
+OPERATIONS = ("sum", "count", "mean", "median", "min", "max", "spikes")
 SPIKE_TASK = """Read data0 with date and count columns. Return one row per original day,
 sorted by date, with exactly date, count, baseline, threshold, flag in that order.
 Use ISO dates, integral numeric counts, and nullable boolean flags.
@@ -28,7 +28,7 @@ RETRYABLE = {
 
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    kind: Literal["sum", "count", "mean", "min", "max", "spikes"]
+    kind: Literal["sum", "count", "mean", "median", "min", "max", "spikes"]
     column: Column | None = None
     sheet: Column | None = None
 

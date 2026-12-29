@@ -38,7 +38,7 @@ This lets us test the application's response without waiting for a container to 
 
 | Test file | Cases | What we checked |
 |---|---:|---|
-| [test_cli.py](../tests/test_cli.py) | 2 | Commands return readable JSON, logs omit the sample filename and a zero size limit fails. |
+| [test_api.py](../tests/test_api.py) | Current suite | Validate API responses, file privacy, configuration and recovery. |
 | [test_plan.py](../tests/test_plan.py) | 2 | Reject missing inputs, duplicate step IDs and attempts to reuse an output name. |
 | [test_storage.py](../tests/test_storage.py) | 11 | Reopen saved data, reject a wrong run ID, detect changed files, enforce size limits and undo failed database changes. |
 | [test_sandbox.py](../tests/test_sandbox.py) | 5 | The two fake runners above plus three simulated data streams. The reader rejected incomplete bytes, a bad closing marker and extra bytes. |

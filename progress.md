@@ -1,8 +1,10 @@
 # AnalystHarness progress
 
-**2026-12-26 · Phase 6C complete · Next up is Phase 6D, private threaded replies**
+**2026-12-28 · Basic live checks complete · Portfolio walkthrough pending**
 
 Read the [engineering guide](docs/README.md), [foundation notes](docs/01-foundation.md), [sandbox notes](docs/02-sandbox.md) and [test evidence](docs/03-tests.md).
+
+Older entries describe the interfaces available at the time. Use the [current API guide](docs/12-api.md) for running the application.
 
 ## Phase 1 — Project foundation
 
@@ -96,7 +98,7 @@ The verification script passed 97 tests with fixed model replies, including 14 r
 
 ## LangSmith agent tracing (2026-12-26)
 
-Configured AWS Harness Local in [tracing.py](src/analyst/graph/tracing.py) through [settings](src/analyst/config.py). Added per-call content capture to [ask and resume](src/analyst/graph/commands.py). See [README](README.md) for privacy and setup. A synthetic ticket run used a fixed Gemini response and real Docker. The local total was 131. LangSmith returned 23 successful runs with the expected prompt, plan and aggregate arguments. The quick suite passed 59 tests and skipped 31 optional cases.
+Configured AWS Harness Local in [tracing.py](src/analyst/graph/tracing.py) through [settings](src/analyst/config.py). Added per-call content capture to ask and resume (now configured through settings). See [README](README.md) for privacy and setup. A synthetic ticket run used a fixed Gemini response and real Docker. The local total was 131. LangSmith returned 23 successful runs with the expected prompt, plan and aggregate arguments. The quick suite passed 59 tests and skipped 31 optional cases.
 
 ## Responsibility cleanup (2026-12-26)
 
@@ -106,7 +108,7 @@ The full verification script passed 101 tests including 14 real Docker cases. No
 
 ## Phase 6A · Read-only Gmail sync (2026-12-26)
 
-The [Gmail guide](docs/07-gmail.md) walks through Desktop OAuth, a first sync with zero historical messages and a test delivery. The [CLI](src/analyst/cli.py) uses [mailbox settings](src/analyst/config.py) and the [Gmail adapter](src/analyst/gmail/). The refresh token belongs in Windows Credential Manager. The [migration](src/analyst/storage/migrations/005_gmail.sql) adds a mailbox cursor and unique message IDs. Poll once or every 60 seconds. The worker records untrusted arrivals only. Existing analysis commands still work independently.
+The [Gmail guide](docs/07-gmail.md) walks through Desktop OAuth, a first sync with zero historical messages and a test delivery. The [CLI](src/analyst/main.py) uses [mailbox settings](src/analyst/config.py) and the [Gmail adapter](src/analyst/gmail/). The refresh token belongs in Windows Credential Manager. The [migration](src/analyst/storage/migrations/005_gmail.sql) adds a mailbox cursor and unique message IDs. Poll once or every 60 seconds. The worker records untrusted arrivals only. Existing analysis commands still work independently.
 
 The full verification script passed 110 tests including 14 live Docker cases and [nine Gmail tests](tests/test_gmail.py). No new analyst containers remained. Ruff lint and formatting passed. Gmail API calls, browser consent, credential storage and model responses were simulated. A separate synthetic exchange exercised Google's OAuth library with a fake callback and token response.
 
@@ -136,11 +138,129 @@ The live Phase 6B request ran through Gemini and Docker. The operator-selected s
 
 The full verification script passed 171 tests including 15 real Docker cases. No new analyst containers remained. Automated tests used simulated Gmail and Gemini responses. A separate run of 57 dispatch, graph, intake and storage tests passed after adding the mid-run revocation case and disabling tracing during local resume of email requests. Ruff lint and formatting passed.
 
+## Phase 6D · Private threaded replies (2026-12-26)
+
+The [reply guide](docs/11-replies.md) covers local preview, read and send consent, one-run delivery, opt-in automatic replies and uncertain sends. A unique outbox reservation precedes each send. The worker checks current approval and the original sender, excludes CC and BCC, and attaches only eligible verified outputs.
+
+One authorized live Gmail reply reported 131 tickets across nine days. Gmail changed the RFC Message-ID. The first verification flagged that difference. The corrected verifier used Gmail's returned provider ID and confirmed the original thread, parent message, subject and sole recipient. A separate read of the Sent copy confirmed the exact body, zero attachments and one matching sent reply. No resend occurred. Continuous delivery remains off.
+
+The full suite passed 187 tests including 15 real Docker cases before the verifier adjustment. No new analyst containers remained. The final focused suite passed 66 tests with simulated Gmail delivery, including a rewritten Message-ID, timeout recovery and opt-in processing. Ruff lint and formatting passed.
+
+## Phase 6E · FastAPI and shared application services (2026-12-26)
+
+The [API guide](docs/12-api.md) describes the single application entry point, operator token, web uploads, Gmail administration, queue, events, reports and downloads. Removed the application CLI, console script and command parsers. Both channels register work through the same request service. SQLite migration 010 imports prior Gmail requests without scheduling analysis or replies. Polling and sending remain off by default.
+
+The full verification script passed **200 tests, including 15 real Docker cases**, with no new analysis containers left behind. Fixed model replies and synthetic Gmail transport exercised the queue, sender checks and private outbox. An isolated copy of the existing databases preserved the approved sender, sync cursor, reply history and verified total of 131 tickets. The saved report, download and reply preview were accessible without live Gmail or Gemini calls. No mail was sent during this phase.
+
+A loopback Uvicorn smoke test verified health, Swagger UI, typed OpenAPI responses, token enforcement, conversation creation, CSV upload, saved results and Sent status. The server stopped cleanly. The offline wheel build included the application and all ten migrations with no console entry point. Ruff lint and formatting checks passed.
+
+## Phase 6F · Conversations and attachment versions (2026-12-26)
+
+[The follow-up guide](docs/13-followups.md) covers web parent runs, scoped Gmail conversations, pending questions and file choices. A clarification resumes its own checkpoint. A follow-up takes fresh snapshots and a new budget. The planner sees at most four prior turns on the selected branch. A changed attachment set with unclear intent prompts for a choice before analysis. Revocation blocks reuse and delivery, including after reapproval.
+
+[Migration 011](src/analyst/storage/migrations/011_followups.sql) was tested on an isolated copy of the saved databases. The HTTP smoke test confirmed that the 131-ticket run remained accessible as version 1, the prior reply retained its Sent status and no analysis or delivery was queued. The offline wheel included both follow-up modules and the migration. Ruff lint and formatting checks passed. No live Gmail or Gemini calls were made.
+
+The full verification script passed **207 tests, including 16 real Docker cases**. No new analysis containers remained. [The chart test](tests/test_docker_graph.py) used fixed model plans and real Docker calculations. The corrected CSV changed the sum from 100 to 80 and produced a different chart. Downloading the original PNG again returned identical bytes. [Thread tests](tests/test_followups.py) used synthetic Gmail messages and verified separate reservations for a question and its final answer.
+
+## Phase 6G · Execution recovery (2026-12-27)
+
+[Recovery](docs/14-recovery.md) now reconciles expired leases with saved graph state, restores completed attempts and independent checks, and blocks replay when a model call or sandbox attempt has an unknown outcome. Cleanup requires an exact database reservation, Docker label and container name. Gmail checks uncertain submissions against Sent before any further action. Polling and sending remain off by default.
+
+[Forced-exit tests](tests/test_recovery.py) stop a separate worker at a model call, a running sandbox attempt and a committed calculation. The focused suite passed 40 tests including older interrupted jobs, changed output files, Gmail reconciliation and the API. These used fixed model replies and simulated Gmail transport. The Uvicorn startup test used a temporary copy of the saved databases. Migration 012 retained the 131-ticket result and the original Sent record without scheduling work. Ruff checks passed and the offline wheel included the recovery modules and migration. No live Gmail or Gemini calls were made.
+
+The full verification script passed **216 tests including 18 real Docker cases**. The Docker tests recovered the saved independent calculation check after a forced worker exit without launching another calculation, protected the active container and removed the expired one. No new analysis containers remained. The focused run also covered two tests added after full-suite collection.
+
+## 27 December 2026 · Phases 7A and 7B
+
+The [workspace](docs/15-workspace.md) supports uploads, recent web chats, follow-ups, clarification replies, live progress, interactive previews, verification evidence and file downloads. FastAPI serves the optional production build and a bounded recent-chat query. Gmail and worker behavior are unchanged.
+
+The TypeScript and Vite build passed. Seven Vitest tests used simulated DOM and HTTP responses. Twenty API and follow-up tests passed with the built workspace, temporary storage and fixed replies. Ruff checks and formatting passed on the changed Python files. Browser access was unavailable for visual review. No live Gemini, Gmail or Docker run was performed.
+
+## 27 December 2026 · Phase 7C
+
+[Conversation management](docs/16-history.md) adds paginated message search across web and Gmail, file versions, web follow-ups from earlier analyses and side-by-side comparison. The workspace uses the existing snapshots and result checks. Gmail history is read-only.
+
+The production build and unused-code checks passed. All nine frontend tests passed with simulated HTTP and DOM interaction. All 21 API and follow-up tests passed against the built workspace using temporary SQLite files, synthetic mail and fixed model replies. Ruff passed on the changed Python files. Live browser, Gmail, Docker and Gemini validation remain separate.
+
+## 27 December 2026 · Phase 7D
+
+[Development startup](docs/17-development.md) launches Vite and FastAPI together. A short-lived workspace credential replaces manual token entry in development. The built frontend uses FastAPI sign-in and a seven-day HTTP-only cookie. The original operator bearer API remains available. Removed the React connection dialog and credential storage.
+
+All 11 frontend tests and 44 focused backend tests passed. The production build, Ruff checks and formatting passed. The Windows launcher started real loopback servers on isolated ports, searched through the proxy and cleaned up its test data. Port 8000 was occupied and left untouched. HTTP tests covered the sign-in page and cookies. The browser UI and live Gemini, Gmail and Docker analyses were not exercised.
+
+## 27 December 2026 · Terminal logging
+
+The [launcher timeline](docs/17-development.md#terminal-logs) shows correlated HTTP, queue, graph, model, tool, check, recovery and delivery events. JSON remains available through `ANALYST_LOG_FORMAT=json`. The [logging tests](tests/test_logging.py) check event ordering, resumed runs, failures and sensitive-field exclusion.
+
+The isolated launcher check showed startup and the authenticated proxy request. A 56-test backend run passed, followed by 44 overlapping logging, API and mail tests after formatting and mail instrumentation changes. Ruff passed. The graph used deterministic model and sandbox responses. No live mail, model or Docker analysis ran.
+
+## 27 December 2026 · Phase 7E
+
+[Local requests and error handling](docs/18-errors.md) covers single-file starter prompts, missing-column clarifications and recovery messages. Migration 013 marks local jobs so a worker without Gemini credentials can run them while leaving model-dependent jobs queued. Rejected plans record a sanitized reason and call number under the run ID.
+
+The backend suite passed 190 tests and skipped 36 optional tests. All 12 frontend tests passed with simulated HTTP and DOM interactions. The production build and Ruff checks on the changed Python files passed. Three separate Docker tests passed. With Gemini disabled, the runner produced both charts, verified the ticket total of 131 and exported grouped sums to Excel. The plan repair case used fixed replies. FastAPI returned a healthy status after reload. No live Gemini, Gmail or manual browser test was run.
+
+## 27 December 2026 · Phase 7F
+
+[Three processes for one operator](docs/19-architecture.md) replaces the combined launcher, static hosting, Vite proxy and HTTP mailbox administration. [React](frontend/src/Session.tsx) uses a seven-day cookie. [FastAPI](src/analyst/api/main.py) owns the web queue. The [Gmail entry point](src/analyst/gmail/main.py) owns mail jobs, OAuth and delivery. Claims, recovery and cleanup use the conversation channel and mailbox. The existing data schema and stored history remain in use.
+
+The quick suite passed 192 tests with 37 skipped before adding the standalone Docker case. Concurrent worker tests used a barrier, temporary SQLite files and simulated providers. Three selected Docker tests passed. A separate Gmail process handled synthetic intake without a web server and calculated 41. The web analyses produced charts, a checked total of 131 and an Excel workbook. No live Gmail or Gemini calls were made.
+
+All 12 React tests passed with simulated HTTP and DOM interaction. The TypeScript and Vite build passed. The npm scripts use the Vite runner loader because the default loader could not read a parent directory on this machine. Ruff checks and formatting passed. The live API root, frontend entry module and credentialed CORS preflight responded on the expected ports. Interactive browser sign-in was not tested manually.
+
+## 28 December 2026 · Phase 8
+
+[Three agent demos](docs/20-agent-demo.md) cover local charts and clarification, generated Python with independent checks, and Gmail replies in read-only history. The [graph](src/analyst/graph/nodes.py) reuses the validated plan after a retryable script execution or check failure. The controlled spike repair now takes three model calls instead of four. A clarification can use the remaining call. [Results](frontend/src/Results.tsx) explains a failed repair and shows the run ID.
+
+The full backend run passed 241 tests with Docker and the recipe dependencies. A separate run of the updated graph and reply tests passed 39 tests, including the added clarification budget case. Counts overlap. All 14 frontend tests passed with simulated HTTP and DOM interaction. The production build, Ruff checks and formatting checks on changed Python files passed.
+
+Docker ran the scripts, isolation tests and independent checks. Model responses and Gmail transport were simulated. The standalone Gmail process used synthetic intake. No live model call, real email or manual browser walkthrough was performed.
+
+## 28 December 2026 · Phase 9
+
+[Visual agent trace](docs/observability/README.md) adds a read-only timeline for live and saved web and Gmail requests. Migration 014 extends the event log. The existing SSE endpoint supplies tool names, routing reasons, timing, independent checks, repair attempts and recorded model call counts. The UI marks missing historical measurements as unavailable.
+
+All 242 backend tests and 18 frontend tests passed. The production build and Ruff checks passed. Docker ran the spike repair with fixed model replies. A headless Edge preview of the production build used those recorded events with simulated HTTP responses. The rejected check, repaired script and passing check were visible in order. Gmail transport was simulated. No live Gemini or Gmail request was made.
+
+## 28 December 2026 · Phase 9B
+
+[Trace Explorer](docs/observability/README.md) replaces the popup with a dedicated page. The inspector connects file profiles, validated plans, tool inputs, generated scripts, verification records and approved results. Migration 015 links new events to plan steps and attempts. The authenticated trace service reads scripts on demand and compares replacement code with the previous failed or rejected script. Older runs can lack exact step links. No new service or model call was added.
+
+All 243 backend tests and 20 frontend tests passed. The production build passed. Headless Edge displayed the saved Docker repair events and code comparison on desktop and the stacked layout at 390 pixels. Browser previews used simulated HTTP responses from the test records. The test suite used fixed model replies and simulated Gmail transport. No live Gemini or Gmail request was made.
+
+## 28 December 2026 · Phase 10A
+
+The [evaluation dataset](evaluations/cases.json) maps 14 cases to 12 automated tests. Added a Python-specific denial case in [graph tests](tests/test_graph.py). The [results guide](docs/22-evaluation.md) records outcomes, timing, limitations and replay instructions.
+
+All 12 selected tests passed in 109.28 seconds using a fresh pytest directory. Ten used Docker. Model responses and Gmail transport were simulated. Ruff lint and formatting passed on the changed test file. Live performance remains unmeasured.
+
+## 28 December 2026 · Phase 10B
+
+The [benchmark harness](docs/23-benchmark.md) submits the dataset directly and saves each run in an isolated batch. The [generated Markdown report](evaluations/results.md) links to the local traces and records individual times, tool steps, model calls and verification outcomes.
+
+All 14 cases passed in 117.63 seconds. Docker ran the tools with fixed model replies and synthetic mail. No live Gemini or Gmail requests ran. A fresh API session reopened all 14 traces and their Python scripts. Ruff checks passed. The browser was not exercised.
+
+## 28 December 2026 · Phase 10C
+
+The [benchmark report](evaluations/results.md) now includes [aggregate metrics](docs/24-metrics.md). Batch `20261228T120421Z-910c6b` passed 14 cases in 109.19 seconds. All 14 tool sequences and four verification sequences matched. Two of four retried workflows completed. The other two received deliberately incorrect replacements and stopped safely.
+
+Mean case time was 7.698 seconds and nearest-rank p95 was 13.844 seconds. Five cases used zero model calls. The batch used 20 simulated calls in total. Docker ran the tools. Gmail was simulated and token use was unavailable. Six metric tests, Ruff checks and replay of all 14 traces passed.
+
+## 28 December 2026 · Phase 10D
+
+[Basic scope and live checks](docs/25-basic-scope.md) adds median to the existing aggregate and independent check paths, recognizes common operation names and offers one local replacement for unsupported requests. The [final live batch](evaluations/live-results.md) passed three scenarios with Docker and two Gemini calls. Earlier attempts exposed a provider outage, an unusable upload request and an interrupted inspection. See the guide for all reports. No live email was sent.
+
+The full suite passed 257 backend tests including 24 Docker cases. The frontend passed 20 tests and its production build. Overlapping focused runs passed 58 graph and check tests and, after the last clarification changes, 11 routing tests. Ruff passed. The browser was not manually exercised.
+
 ## Remaining milestones
 
-- [ ] 6. Connect the dedicated Gmail inbox with private, threaded replies.
-- [ ] 7. Expose redacted run history and plan revisions in the FastAPI dashboard.
-- [ ] 8. Add the read-only PostgreSQL connector and mixed-source analysis.
-- [ ] 9. Benchmark the six scenarios and variants, test recovery and prepare portfolio documentation.
+- [x] 8. Demonstrate local routing, generated Python, sandbox checks, repair and Gmail intake.
+- [x] 9. Add a read-only visual trace for live and saved web and Gmail runs.
+- [x] 9B. Open a separate Trace Explorer page and inspect evidence, scripts and repairs.
+- [x] 10A. Define 14 scenarios and record controlled test results.
+- [x] 10B. Run cases directly from the dataset and retain trace links.
+- [x] 10C. Report accuracy, usage, latency and recovery metrics.
+- [x] 10D. Record the basic live Gemini and Docker checks separately. Gmail remains simulated.
+- [ ] 11. Prepare the portfolio walkthrough, architecture diagram, video and results.
 
 For each milestone, update this summary and add a dated guide under docs/ explaining changes, decisions, test results, simulated components and remaining work.

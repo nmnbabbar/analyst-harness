@@ -13,44 +13,29 @@ Discovery saves untrusted IDs. It cannot send, change read status, download atta
 3. Under **Audience**, add `analyst.harness@gmail.com` as a test user. Under **Data Access**, select only [Gmail metadata](https://developers.google.com/workspace/gmail/api/auth/scopes) (`https://www.googleapis.com/auth/gmail.metadata`).
 4. In **Clients**, choose **Create client** and **Desktop app**. Download the JSON to a private location outside the repository and OneDrive. The example assumes you named it `gmail-client.json` in Downloads. Keep the file private.
 
-See Google's [Gmail Python quickstart](https://developers.google.com/workspace/gmail/api/quickstart/python) for the console steps. Use our commands below for the actual connection.
+See Google's [Gmail Python quickstart](https://developers.google.com/workspace/gmail/api/quickstart/python) for the console steps. Use the commands below for the actual connection.
 
 ## 2. Authorize and establish the starting point
 
-From PowerShell in the repository, run
+Set `ANALYST_GMAIL_CLIENT_FILE` to the path of the downloaded Desktop client JSON outside the project. Run `uv run python -m analyst.gmail.main connect metadata` for discovery alone. Choose `read` if you also need intake. An existing connected mailbox can skip this step.
 
-~~~powershell
-uv sync --locked
-uv run --locked analyst gmail auth "$HOME\Downloads\gmail-client.json"
-~~~
+[Authorization](../src/analyst/gmail/auth.py) uses a loopback callback and PKCE. Select the dedicated Gmail account, review consent and return to the terminal. [The mail service](../src/analyst/services/mail.py) checks the signed-in profile before saving credentials to Windows Credential Manager.
 
-Choose `analyst.harness@gmail.com` in the browser. Check that this is your app and that it only asks for metadata. Finish within three minutes. Wait for `{"authorized": true}` in PowerShell. The browser callback alone does not confirm the account.
-
-[Authorization](../src/analyst/gmail/auth.py) uses a loopback callback and PKCE. The [command](../src/analyst/gmail/commands.py) verifies the profile against `ANALYST_GMAIL_MAILBOX` before saving the refresh token and client credentials in Windows Credential Manager. The default address is already configured. Google [treats dots as equivalent for personal Gmail addresses](https://support.google.com/mail/answer/7436150?hl=en).
-
-~~~powershell
-uv run --locked analyst gmail sync
-~~~
+Call `uv run python -m analyst.gmail.main poll sync` once.
 
 Expect `{"mode": "baseline", "new_messages": 0, "approved_requests": 0}` on a new database. The [sync function](../src/analyst/gmail/sync.py) saves the current Gmail history ID without listing existing mail. The starting point is this sync, not the time you gave consent.
 
 ## 3. Check one delivery
 
-Send a synthetic message from another account and wait until it reaches the inbox. Run the sync command twice. Expect counts of 1 and 0 in incremental mode. To keep checking in the foreground, run
-
-~~~powershell
-uv run --locked analyst gmail sync --watch
-~~~
-
-Use one worker. Stop with Ctrl+C. Restart the same command to resume. It sleeps for 60 seconds after success. Connection failures, HTTP 429 and server errors increase the delay up to 15 minutes. Keep the computer awake for regular polling.
+Send a synthetic email from another account and wait until it reaches the inbox. Repeat the metadata poll twice. Expect one new message and then zero. For continuous analysis with read consent, enable `ANALYST_GMAIL_POLLING=true` and restart the Gmail service. The worker polls every 60 seconds and backs off on errors. Keep one Gmail worker.
 
 The live test on 26 December 2026 produced the expected counts of 0, 1 and 0. SQLite held one message in one thread after the repeat. The worker stopped after the test.
 
 ## 4. Check failures and restarts
 
-- If the browser shows **403 access_denied** and says only developer-approved testers can use the app, check the project that issued the Desktop client. In [Google Auth Platform → Audience](https://console.cloud.google.com/auth/audience), find **Test users**, add the mailbox and save. Confirm it appears in the list. Leave the app in Testing. Close the failed tab and start a fresh `gmail auth` attempt. See [Google's consent setup](https://developers.google.com/workspace/guides/configure-oauth-consent).
+- If the browser shows **403 access_denied** and says only developer-approved testers can use the app, check the project that issued the Desktop client. In [Google Auth Platform → Audience](https://console.cloud.google.com/auth/audience), find **Test users**, add the mailbox and save. Confirm it appears in the list. Leave the app in Testing. Close the failed tab and start a new connection through the API. See [Google's consent setup](https://developers.google.com/workspace/guides/configure-oauth-consent).
 - `gmail.wrong_account` means the signed-in address differs from the configured mailbox. Repeat authorization with the dedicated account.
-- `gmail.auth_required` means the worker needs a new authorization. [Google's Testing mode](https://support.google.com/cloud/answer/15549945?hl=en) expires this grant after seven days. Repeat the auth command. The database retains your sync position.
+- `gmail.auth_required` means the worker needs a new authorization. [Google's Testing mode](https://support.google.com/cloud/answer/15549945?hl=en) expires this grant after seven days. Repeat the consent request. The database retains your sync position.
 - `gmail.access_denied` means you should check API enablement, the test user and the granted scope.
 
 The [API adapter](../src/analyst/gmail/api.py) reads all [history pages](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list). The [migration](../src/analyst/storage/migrations/005_gmail.sql) gives each message a unique key of `(mailbox, message_id)`. The worker commits IDs and the next history position together in `var/app.sqlite`. OneDrive may sync that file. It contains mailbox, message and thread identifiers and timestamps. No email text or OAuth credentials go into those tables.

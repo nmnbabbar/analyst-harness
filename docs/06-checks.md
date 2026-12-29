@@ -22,12 +22,13 @@ Start Docker Desktop in Linux mode. Open PowerShell in the project folder.
 
 ~~~powershell
 docker build -t analyst-sandbox:phase5 ./runner
-uv run --locked python examples/phase5.py
+$env:ANALYST_TEST_DOCKER = "1"
+uv run --locked --with-requirements runner/requirements.txt python -m pytest -q tests/test_docker_checks.py::test_reject_repair_then_export
 ~~~
 
 [examples/phase5.py](../examples/phase5.py) supplies fixed replies in place of Gemini. We do this so the first script always makes the same error. The graph, containers, file store, checks and report writer all run.
 
-**Output** — The terminal prints the report path and `Checks ['reject', 'pass']`. Open `report.html` and `tickets.xlsx` in that folder. Each run gets a new folder under `var/phase5-demo/`.
+**Output** — The test verifies the reject and pass verdicts, downloads the HTML report and Excel workbook through FastAPI, and checks the values in a temporary directory.
 
 ## 2. Follow the run through the graph
 
@@ -38,20 +39,18 @@ inspect           Container 1 reads the original CSV.
 plan + prepare    The demo model supplies a plan and a script.
 execute           Container 2 runs the script with >=.
 check             Container 3 finds the extra alert. Reject.
-plan + prepare    The demo model supplies a revised plan and script.
+prepare           Reuse the plan. The demo model corrects the script.
 execute           Container 4 runs the script with >.
 check             Container 5 verifies every row. Pass.
 prepare + execute Container 6 writes the checked table to Excel.
 END               The host writes the HTML report from saved evidence.
 ~~~
 
-The graph still counts each model call before it runs. The example uses all four available calls. Only one repair is allowed.
+The graph counts each model call before it runs. The example uses three calls for the plan, first script and corrected script. Only one repair is allowed.
 
 ### Who decides which answer is correct?
 
-You select the rule. In [graph/commands.py](../src/analyst/graph/commands.py), `--check spikes` selects the seven-day rule. [checks/policy.py](../src/analyst/checks/policy.py) defines what the plan can do. [graph/planning.py](../src/analyst/graph/planning.py) checks the plan against that rule on both attempts.
-
-For example, if you select `--check sum --column count`, a plan that counts rows fails before the calculation starts. This prevents a result of 9 when you want the sum of 131.
+You choose the rule in the [message body](../src/analyst/api/schemas.py). The [check policy](../src/analyst/checks/policy.py) defines what the planner may do. If you choose `{"kind":"sum","column":"count"}`, a plan that counts rows fails before the calculation starts. This prevents a result of 9 when you want 131.
 
 ### What happens to the first answer?
 
@@ -102,29 +101,14 @@ If the second script fails, the report withholds the answer. Missing or repeated
 
 ## 4. Use your own Gemini request
 
-[Set the key locally](05-agent.md). For a new run choose unused output filenames.
-
-~~~powershell
-$run = uv run analyst ask "Flag counts above three times the prior seven-day median and export to Excel" examples/tickets.csv --allow-code --check spikes --report spikes.html --save spikes.xlsx | ConvertFrom-Json
-$run.checks | Format-Table verdict, reason, approved_id
-~~~
-
-For a single column, use a built-in operation. The next command checks the meaning of the operation against your explicit choice and recomputes the value.
-
-~~~powershell
-$total = uv run analyst ask "Sum the count column" examples/tickets.csv --check sum --column count --report total.html | ConvertFrom-Json
-$total.checks[-1].facts
-uv run analyst status $total.run_id --report another-copy.html
-~~~
-
-Expect **131** from nine populated rows. The last command reads the saved evidence. It needs no model call or new container.
+Use the [API example](../README.md#try-the-ticket-example) for the checked sum of **131**. To test the spike rule, ask for days above three times the previous seven-day median and request an Excel export. Include `"check":{"kind":"spikes"}` and `"allow_code":true` in the web request. Read the saved HTML from `GET /api/v1/analyses/{run}/report`.
 
 | Check | Supported input | Reference calculation |
 |---|---|---|
-| `sum`, `mean`, `min`, `max`, `count` | One column of a CSV or XLSX. Use `--sheet` to select a worksheet. | Decimal arithmetic or a count of nonblank values. Exclude blanks. Whole results must match exactly. Fractional results allow a relative difference of 10⁻¹². |
-| `spikes` | One CSV or single-sheet XLSX with `date` and `count`. Use `--allow-code`. | Compare all rows against seven previous consecutive days. Counts must be nonnegative whole numbers. |
+| `sum`, `mean`, `median`, `min`, `max`, `count` | One column of a CSV or XLSX. Use `sheet` in the check object to select a worksheet. | Decimal arithmetic or a count of nonblank values. Exclude blanks. Whole results must match exactly. Fractional results allow a relative difference of 10⁻¹². |
+| `spikes` | One CSV or single-sheet XLSX with `date` and `count`. Use `allow_code: true` for web requests. | Compare all rows against seven previous consecutive days. Counts must be nonnegative whole numbers. |
 
-These checks cover one original table. They do not verify arbitrary scripts, grouped calculations or joins. The user still selects the business rule. Without `--check`, the Phase 4 workflow applies. `--report` requires a checked run.
+These checks cover one original table. They do not verify arbitrary scripts, grouped calculations or joins. The user still selects the business rule. An independent check is optional. Only a checked run can produce an evidence report.
 
 ## 5. Repeat the tests
 

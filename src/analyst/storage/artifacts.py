@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class StorageError(Exception):
-    """Safe to show in the local CLI."""
+    """Safe to show to the local operator."""
 
 
 class ArtifactStore:
@@ -102,7 +102,7 @@ class ArtifactStore:
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != record.sha256:
                 raise StorageError("Stored file checksum mismatch")
-        logger.info(
+        logger.debug(
             "input.verified", extra={"run_id": run_id, "artifact_id": artifact_id}
         )
         return record
@@ -138,11 +138,18 @@ class ArtifactStore:
 
     @contextmanager
     def input_batch(
-        self, inputs: list[tuple[str, bytes]]
+        self,
+        inputs: list[tuple[str, bytes]],
+        *,
+        alternative: list[tuple[str, bytes]] | None = None,
     ) -> Iterator[tuple[sqlite3.Connection, Run]]:
         """Commit a new input set and its caller's ownership record together."""
         if not inputs or sum(len(data) for _, data in inputs) > self.max_bytes:
             raise StorageError("Input batch outside size limit")
+        if alternative:
+            if sum(len(data) for _, data in alternative) > self.max_bytes:
+                raise StorageError("Alternative outside size limit")
+            inputs = [*inputs, *alternative]
         run = Run()
         created = []
         try:

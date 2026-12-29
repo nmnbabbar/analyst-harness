@@ -4,17 +4,9 @@
 
 ## 1. Give the application a file
 
-Run this command from the project folder.
+Create a conversation in the [API](12-api.md), upload [tickets.csv](../examples/tickets.csv) and submit a question with its attachment ID. The [request service](../src/analyst/services/requests.py) checks the selected file and creates a run with its own snapshot.
 
-~~~powershell
-$inputRecord = uv run analyst ingest examples/tickets.csv | ConvertFrom-Json
-~~~
-
-The [command-line interface](../src/analyst/cli.py) sends the file to the [artifact store](../src/analyst/storage/artifacts.py). An **artifact** is a file the application keeps for an analysis.
-
-The store checks that the file has a CSV or XLSX extension. It rejects empty files and files larger than the configured limit. The default limit is 16 MiB.
-
-At this stage, the application copies the bytes. It reads the rows and columns later, inside Docker.
+The [shared validator](../src/analyst/contracts/files.py) checks the extension, media type and file structure. The service rejects empty files and batches above the configured byte limit. The default is 16 MiB. The calculations run in Docker.
 
 ## 2. Save a separate copy
 
@@ -29,20 +21,16 @@ The application saves a copy and gives it a unique ID. If you import the edited 
 
 We chose SQLite because it runs on your computer without a separate database server. The [database code](../src/analyst/storage/db.py) applies numbered changes called migrations. The [first migration](../src/analyst/storage/migrations/001_initial.sql) creates the tables for runs and files.
 
-The store uses a hard link to give the temporary copy its final name without copying the bytes again. This requires a filesystem that supports hard links, such as NTFS. If the database rejects the new record, the store removes the copy.
+Web uploads live in `var/uploads/` until selected. The [artifact store](../src/analyst/storage/artifacts.py) writes a separate snapshot for each run. If a database write fails, it removes the new files. A process crash can leave an unreferenced file.
 
 ## 3. Check the saved copy
 
-The first command stored two IDs in `$inputRecord`.
+The store uses two IDs to identify an input.
 
 - **run_id** identifies the analysis.
 - **artifact_id** identifies the saved file.
 
-Use both IDs to check the copy.
-
-~~~powershell
-uv run analyst verify $inputRecord.run_id $inputRecord.artifact_id
-~~~
+Use the [storage tests](../tests/test_storage.py) to see how `store.verify(run_id, artifact_id)` handles a replaced file.
 
 The application checks that the file belongs to this run. It then compares the file size and SHA-256 checksum with the values saved at import.
 
@@ -53,7 +41,7 @@ A checksum helps detect a change even if the file size stays the same. For examp
 | File | Why we use it |
 |---|---|
 | [config.py](../src/analyst/config.py) | Change the storage folder, size limit or log level without editing the code. |
-| [logging_config.py](../src/analyst/logging_config.py) | Send logs to a separate stream so PowerShell can read the JSON result. |
+| [logging_config.py](../src/analyst/logging_config.py) | Write event names and IDs without file contents. |
 | [records.py](../src/analyst/contracts/records.py) | Check the format of run and file records. |
 | [plan.py](../src/analyst/contracts/plan.py) | Catch duplicate step IDs and references to missing inputs. The future planner will use these checks. |
 

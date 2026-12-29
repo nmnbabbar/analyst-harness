@@ -35,9 +35,9 @@ def succeed(
     summary_json: str | None,
 ) -> None:
     # The caller owns the transaction that publishes the artifact.
-    db.execute(
+    updated = db.execute(
         """UPDATE attempts SET status='succeeded',duration_ms=?,candidate_id=?,summary_json=?
-                   WHERE attempt_id=?""",
+                   WHERE attempt_id=? AND status='running'""",
         (
             duration,
             str(artifact_id),
@@ -46,12 +46,15 @@ def succeed(
         ),
     )
 
+    if updated.rowcount != 1:
+        raise StorageError("Attempt no longer active")
+
 
 def fail(path: Path, attempt_id: UUID, duration: int, error: str) -> None:
     with connect(path) as db:
         db.execute(
             """UPDATE attempts SET status='failed',duration_ms=?,error_code=?
-                      WHERE attempt_id=?""",
+                      WHERE attempt_id=? AND status='running'""",
             (duration, error, str(attempt_id)),
         )
 

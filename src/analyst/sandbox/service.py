@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,8 +12,10 @@ from analyst.contracts.execution import (
     ExecutionRequest,
     ExecutionResult,
 )
+from analyst.logging_config import trace
 from analyst.sandbox.docker import SandboxError
 from analyst.sandbox.protocol import HEADER_ALLOWANCE, MAX_OUTPUT_BYTES
+from analyst.sandbox.reuse import committed
 from analyst.sandbox.staging import TABLE_TYPES, stage
 from analyst.storage import attempts
 from analyst.storage.artifacts import ArtifactStore, StorageError
@@ -53,7 +56,7 @@ class ExecutionService:
         arguments: dict,
         seconds: int = 30,
     ) -> ExecutionRequest:
-        # The CLI and planner share this validation boundary.
+        # Validate the tool before passing it to the sandbox.
         extension, source = lookup(name).compile_job(arguments, len(inputs))
         return self._request(run_id, inputs, extension, source, seconds)
 
@@ -83,6 +86,10 @@ class ExecutionService:
     async def run(
         self, request: ExecutionRequest, *, quarantine: bool = False
     ) -> ExecutionResult | ExecutionFailure | ToolResult:
+        saved = committed(self.store, request, quarantine)
+        if saved is not None:
+            trace("sandbox.output_reused", run_id=request.run_id)
+            return saved
         attempts.begin(self.store.db, request)
         start = monotonic()
         detail = None
@@ -91,6 +98,13 @@ class ExecutionService:
             with TemporaryDirectory(dir=self.store.db.parent) as temp:
                 folder = Path(temp).resolve()
                 tool = stage(self.store, request, folder)
+                trace(
+                    "sandbox.staged",
+                    level=logging.DEBUG,
+                    run_id=request.run_id,
+                    tool=tool.name if tool else "generated",
+                    inputs=len(request.input_ids),
+                )
                 limit = self.output_limit
                 data = await self.provider.execute(
                     folder,
@@ -152,6 +166,15 @@ class ExecutionService:
                 item.artifact_id,
                 summary.model_dump_json() if summary else None,
             )
+        trace(
+            "sandbox.published" if release else "sandbox.quarantined",
+            level=logging.DEBUG,
+            run_id=request.run_id,
+            artifact_id=item.artifact_id,
+            kind=kind,
+            bytes=len(data),
+            duration_ms=duration,
+        )
         if release:
             return ToolResult(
                 attempt_id=request.attempt_id,

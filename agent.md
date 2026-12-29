@@ -4,11 +4,9 @@ Use this file when you start work in this repository. [plan.md](plan.md) gives t
 
 ## What are we building?
 
-A local data analyst for a small group of approved testers. The final product will take a question from a forwarded email, run calculations and reply privately in the same Gmail thread.
+A local analyst for CSV and XLSX attachments. One [FastAPI application](src/analyst/api/main.py) accepts web requests. The [Gmail service](src/analyst/gmail/main.py) runs independently. Both use shared services and a durable SQLite queue. Start FastAPI with `uv run --locked uvicorn analyst.api.main:app --host 127.0.0.1`. Use the [API walkthrough](docs/12-api.md) to submit questions, monitor runs and retrieve results. Keep application logic out of HTTP routes and worker loops.
 
-Today, use the command line. Give the agent a question and a CSV or XLSX file. Gemini proposes a plan. LangGraph runs the steps. Docker runs the calculations. The user can inspect the plan, see a preview and save a built-in result.
-
-**Example input** — [tickets.csv](examples/tickets.csv) and “How many tickets did we receive in nine days?” Use `--check sum --column count` to specify the expected calculation.
+**Example input** — [tickets.csv](examples/tickets.csv) and “How many tickets did we receive in nine days?” Use `"check":{"kind":"sum","column":"count"}` to specify the expected calculation.
 
 **Expected output** — One row with `sum_count = 131`. A count of 9 gives the number of days. [Phase 5](docs/06-checks.md) checks the requested operation and recomputes the result.
 
@@ -23,7 +21,9 @@ Today, use the command line. Give the agent a question and a CSV or XLSX file. G
 
 | If you need to change… | Start here | Responsibility |
 |---|---|---|
-| A command or setting | [cli.py](src/analyst/cli.py), [config.py](src/analyst/config.py), [graph/commands.py](src/analyst/graph/commands.py) | Read arguments and settings. Print JSON to stdout and logs to stderr. |
+| HTTP or startup | [main.py](src/analyst/api/main.py), [api/](src/analyst/api/), [config.py](src/analyst/config.py) | Validate operator access, settings and request contracts. |
+| Conversation and job lifecycle | [services/](src/analyst/services/), [workers/](src/analyst/workers/) | Create, claim, monitor and resume durable requests. |
+| Approved email | [gmail/](src/analyst/gmail/) | Authenticate senders, stage inputs and reserve private replies. Keep polling and sending disabled by default. |
 | The workflow | [graph/build.py](src/analyst/graph/build.py), [nodes.py](src/analyst/graph/nodes.py), [state.py](src/analyst/graph/state.py), [session.py](src/analyst/graph/session.py) | Select the next step, save progress and resume a pending question. |
 | The model request | [graph/planning.py](src/analyst/graph/planning.py), [models/](src/analyst/models/) | Build a small request. Keep LangChain provider settings and error handling in the adapter. |
 | Plan or tool rules | [contracts/](src/analyst/contracts/), [tools/](src/analyst/tools/) | Check inputs, names, arguments and allowed operations on the host. |
@@ -38,7 +38,7 @@ For a new built-in operation, follow `aggregate` through [Phase 3](docs/04-tools
 
 - **Data access.** Resolve each file ID within its run. Keep the original input copy. Treat file contents, quoted mail and model replies as untrusted input.
 - **Model access.** Use Gemini through the model interface. Send only the question, relevant clarification, tool descriptions, necessary file details and limited repair context. Keep data rows, credentials, raw errors and host paths out of prompts and logs.
-- **Execution.** Prefer a built-in tool. Generated Python and DuckDB SQL require `--allow-code`. Run them only in a fresh, offline container. Keep credentials, host sockets and unrelated files outside it.
+- **Execution.** Prefer a built-in tool. Generated Python and DuckDB SQL require `allow_code: true` on a web request. Run them only in a fresh, offline container. Keep credentials, host sockets and unrelated files outside it.
 - **Results.** A built-in result marked `verified` has passed file checks. A generated result marked `candidate` stays blocked. Only the clean validator can produce a separate approved copy for a checked run. Keep checks out of the model's tool catalog.
 - **State.** Use the run ID as the LangGraph thread ID. Keep IDs and small records in checkpoints. Store files and scripts separately. Never let a model choose a host path, database connection or email recipient.
 - **Local data.** Keep keys out of source, fixtures and documentation. Git ignores `.env` and `var/`. OneDrive can still sync them. Use synthetic data for demos.

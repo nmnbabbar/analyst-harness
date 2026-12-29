@@ -17,9 +17,9 @@ from test_gmail import (
     pending,
 )
 
+from analyst.contracts.files import Rejected, validate
 from analyst.gmail import senders
 from analyst.gmail.api import TemporaryFailure
-from analyst.gmail.files import Rejected, validate
 from analyst.gmail.intake import ingest
 from analyst.gmail.message import extract, question
 from analyst.gmail.sync import sync

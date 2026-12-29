@@ -29,50 +29,9 @@ execute     Write the Excel workbook.
 
 ## 1. You give the agent a question and a file
 
-<details>
-<summary>Set up PowerShell for the first run</summary>
+[Start the local API](../README.md#run-locally) and submit the ticket example. [The message endpoint](../src/analyst/api/conversations.py) validates the question and model configuration. [The request service](../src/analyst/services/requests.py) creates a run with snapshots and a queued job. The worker calls [analysis.execute](../src/analyst/services/analysis.py) to build the initial graph state.
 
-Open the project folder. Start Docker Desktop in Linux mode. Build the current image once.
-
-~~~powershell
-uv sync --locked
-docker build -t analyst-sandbox:phase5 ./runner
-~~~
-
-Use a [Google AI Studio key](https://aistudio.google.com/apikey). Replace any key you shared in a message. These commands hide the key as you type and set it for this PowerShell session.
-
-~~~powershell
-$secret = Read-Host "Gemini API key" -AsSecureString
-$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
-~~~
-
-[config.py](../src/analyst/config.py) reads the key and selects `gemini-3.1-flash-lite` by default. Use synthetic data. The local databases are unencrypted. OneDrive can sync the project folder.
-
-</details>
-
-**Input**
-
-~~~powershell
-$run = uv run analyst ask "Sum the count column to find total tickets over all days, then export that total to Excel." examples/tickets.csv --save total.xlsx | ConvertFrom-Json
-~~~
-
-The command runs the full analysis. Use a new output filename each time. We will follow what happens inside it.
-
-We added three commands to [cli.py](../src/analyst/cli.py). Find this line.
-
-~~~python
-if args.command in {"ask", "resume", "status"}:
-~~~
-
-It sends the request to the new [graph/commands.py](../src/analyst/graph/commands.py). For `ask`, the function `run()` checks the question and API key. Then it calls `start()` in [graph/session.py](../src/analyst/graph/session.py).
-
-~~~python
-record = store.ingest(path, run_id)
-run_id = record.run_id
-inputs[f"data{i}"] = str(record.artifact_id)
-~~~
-
-The first line uses the [Phase 1 file store](../src/analyst/storage/artifacts.py). This is why you can skip the separate `ingest` command.
+Gemini receives the question, relevant clarification, file schema and tool information. Keep secrets out of sheet names, column headers and questions.
 
 **Output** — One run ID and a saved copy of the CSV. The agent calls this copy `data0`. If you supply a second file, it gets the name `data1`.
 
@@ -185,17 +144,11 @@ ids = tables(state)
 - [tables.py](../runner/recipes/tables.py) runs `aggregate()`. It adds `10 + 10 + 10 + 10 + 10 + 10 + 10 + 30 + 31`.
 - [outputs.py](../runner/recipes/outputs.py) runs `workbook()`. It writes the column name and the value to Excel.
 
-**Output** — [graph/commands.py](../src/analyst/graph/commands.py) copies the last result to `total.xlsx`. Check it in PowerShell.
-
-~~~powershell
-$run.status
-$run.plans[-1].steps | Format-Table tool, inputs, output
-$run.outputs[-1].preview
-~~~
+**Output** — Read `GET /api/v1/analyses/{run}/results`. Download the workbook through `GET /api/v1/artifacts/{artifact}/download` using the workbook output ID.
 
 The status should be `completed`. The preview should show `sum_count = 131`.
 
-## 6. You close PowerShell. Where did the result go?
+## 6. Where did the result go?
 
 Save the value of `$run.run_id` before you close the window. In a new window, use that ID and the same data folder.
 
@@ -215,10 +168,7 @@ ALTER TABLE attempts ADD COLUMN summary_json TEXT;
 
 **Input** — The run ID. **Output** — The saved result. You can make another copy without an API key or a new calculation.
 
-~~~powershell
-$runId = Read-Host "Paste the saved run ID"
-uv run analyst status $runId --save another-copy.xlsx
-~~~
+Use the same results and download endpoints with your saved run ID.
 
 ## What if the plan needs to change?
 
@@ -228,11 +178,7 @@ uv run analyst status $runId --save another-copy.xlsx
 answer = interrupt(state["question"])
 ~~~
 
-Use the ID of the waiting run. The command resumes the same analysis.
-
-~~~powershell
-uv run analyst resume $runId "Use the count column"
-~~~
+Use `POST /api/v1/conversations/{cid}/messages` with `{"answer_to":"<run UUID>","text":"Use the count column"}` to resume that analysis.
 
 **A tool fails.** In [test_graph.py](../tests/test_graph.py), the first plan cleans the file, then tries to add a column called `bad`. The second plan uses `count`. The test checks the exact order.
 
@@ -247,15 +193,9 @@ A run allows one clarification, one repair, four model calls and six successful 
 <details>
 <summary>What if the nine built-in tools cannot do the calculation?</summary>
 
-**Input**
+Ask “Use DuckDB SQL to find the median daily ticket count” with the CSV attached and `allow_code` set to `true`. If Gemini selects a script, the plan describes the task. A separate call in `prepare()` asks Gemini for the code. Docker runs it offline.
 
-~~~powershell
-uv run analyst ask "Use DuckDB SQL to find the median daily ticket count" examples/tickets.csv --allow-code
-~~~
-
-The flag permits Python or SQL as the last step. If Gemini selects a script, the plan describes the task. A separate call in `prepare()` asks Gemini for the code. Docker runs it offline.
-
-**Output** — The result has `candidate: true`. The harness holds the file for review. It blocks export and reuse until we add independent checks.
+**Output** — An unchecked generated result has `candidate: true`. Export and reuse remain blocked.
 
 </details>
 

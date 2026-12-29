@@ -4,8 +4,8 @@ import base64
 import re
 from email.message import EmailMessage
 from email.policy import SMTP
-from email.utils import make_msgid
-from uuid import UUID
+from email.utils import parseaddr
+from uuid import UUID, uuid4
 
 from analyst.gmail import outbox
 from analyst.gmail.answers import Answer, answer
@@ -56,6 +56,7 @@ def encode(
     msg["To"] = req.recipient
     msg["Subject"] = headers.get("subject", "")
     msg["Message-ID"] = reply_id
+    msg["X-Analyst-Reply-ID"] = reply_id
     msg["In-Reply-To"] = headers["message-id"]
     refs = [v for v in headers.get("references", "").split() if MESSAGE_ID.fullmatch(v)]
     msg["References"] = " ".join([*refs[-20:], headers["message-id"]])
@@ -78,16 +79,29 @@ def _find(
     if known_id:
         provider_id = known_id
     else:
-        matches = gmail.sent_matches(reply_id)
+        matches = gmail.sent_matches(req.thread, reply_id)
         if not matches:
             return None
         if len(matches) != 1:
             raise MailError("gmail.ambiguous_delivery")
         provider_id = identifier(matches[0]["id"])
-    item = gmail.headers(provider_id, ["Message-ID", "To", "Cc", "Bcc", "In-Reply-To"])
+    item = gmail.headers(
+        provider_id,
+        [
+            "Message-ID",
+            "X-Analyst-Reply-ID",
+            "From",
+            "Subject",
+            "To",
+            "Cc",
+            "Bcc",
+            "In-Reply-To",
+        ],
+    )
     fields = _headers(item)
-    parent = gmail.headers(req.mid, ["Message-ID"])
-    parent_id = _headers(parent).get("message-id", "")
+    parent = gmail.headers(req.mid, ["Message-ID", "Subject"])
+    original_headers = _headers(parent)
+    parent_id = original_headers.get("message-id", "")
     if (
         item.get("threadId") != req.thread
         or parent.get("threadId") != req.thread
@@ -96,7 +110,14 @@ def _find(
         or fields.get("in-reply-to") != parent_id
         or item.get("id") != provider_id
         or "SENT" not in item.get("labelIds", [])
-        or fields.get("message-id") != reply_id
+        or fields.get("subject", "") != original_headers.get("subject", "")
+        or mailbox_key(parseaddr(fields.get("from", ""))[1]) != req.box
+        or fields.get("x-analyst-reply-id", reply_id) != reply_id
+        or (
+            not known_id
+            and reply_id
+            not in (fields.get("x-analyst-reply-id"), fields.get("message-id"))
+        )
         or fields.get("to") != req.recipient
         or "cc" in fields
         or "bcc" in fields
@@ -105,12 +126,26 @@ def _find(
     return provider_id
 
 
+def content_for(store: ArtifactStore, req: Request) -> Answer:
+    if req.kind != "result":
+        return Answer(req.question, ())
+    return answer(store, req.run, req.question)
+
+
 def deliver(
-    store: ArtifactStore, gmail: Gmail, address: str, run: UUID, *, verify: bool = False
+    store: ArtifactStore,
+    gmail: Gmail,
+    address: str,
+    run: UUID,
+    *,
+    verify: bool = False,
+    expected_kind: str | None = None,
 ) -> dict:
     box = mailbox_key(address)
     req = outbox.request(store.db, box, run)
-    existing = outbox.lookup(store.db, run)
+    if expected_kind and req.kind != expected_kind:
+        raise MailError("gmail.turn_changed")
+    existing = outbox.lookup(store.db, run, req.kind)
     if existing and existing["status"] == "sent" and not verify:
         return {"status": "already_sent"}
     if verify and not existing:
@@ -120,24 +155,34 @@ def deliver(
         reply_id = existing["reply_id"]
         found = _find(gmail, req, reply_id, existing["provider_id"])
         if found:
-            outbox.record(store.db, run, found)
+            outbox.record(store.db, run, found, req.kind)
             return {"status": "verified"}
-        if verify or existing["status"] != "declined":
+        if verify or expected_kind or existing["status"] != "declined":
             return {"status": existing["status"]}
     else:
-        reply_id = make_msgid(domain="analyst-harness.invalid")
-    content = answer(store, run, req.question)
+        reply_id = f"<{uuid4().hex}@analyst.invalid>"
+    content = content_for(store, req)
     headers = original(gmail, req)
     raw = encode(address, req, headers, reply_id, content)
     outbox.reserve(store.db, req, reply_id)
     try:
         sent = gmail.send_reply(req.thread, raw)
     except SendDeclined:
-        outbox.record(store.db, run, None)
+        outbox.record(store.db, run, None, req.kind)
         raise
     except Exception:
         raise MailError("gmail.send_uncertain") from None
     if sent.get("threadId") != req.thread or not sent.get("id"):
         raise MailError("gmail.send_uncertain")
-    outbox.record(store.db, run, identifier(sent["id"]))
+    outbox.record(store.db, run, identifier(sent["id"]), req.kind)
     return {"status": "sent"}
+
+
+def reconcile(store: ArtifactStore, gmail: Gmail, req: Request, reply_id: str) -> bool:
+    """Only read Sent. A missing marker never authorizes a second submission."""
+    gmail.profile(req.box)
+    found = _find(gmail, req, reply_id, None)
+    if not found:
+        return False
+    outbox.record(store.db, req.run, found, req.kind)
+    return True

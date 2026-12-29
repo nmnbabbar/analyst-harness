@@ -14,7 +14,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 
 class MailError(Exception):
-    """Only fixed event names can be shown on the CLI."""
+    """Only fixed event names can be shown to the operator."""
 
 
 def mailbox_key(address: str) -> str:

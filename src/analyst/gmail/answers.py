@@ -10,9 +10,7 @@ from datetime import date
 from uuid import UUID
 
 from analyst.gmail.auth import MailError
-from analyst.graph.session import invoke
-from analyst.sandbox.docker import DockerSandbox
-from analyst.sandbox.service import ExecutionService
+from analyst.services.analysis import results
 from analyst.storage.artifacts import ArtifactStore
 
 
@@ -121,7 +119,5 @@ def compose(store: ArtifactStore, run: UUID, result: dict, question: str) -> Ans
 
 def answer(store: ArtifactStore, run: UUID, question: str) -> Answer:
     # Status reads existing checkpoints and verifies outputs, without executing steps.
-    result = asyncio.run(
-        invoke(ExecutionService(store, DockerSandbox()), None, run_id=run)
-    )
+    result = asyncio.run(results(store, run))
     return compose(store, run, result, question)

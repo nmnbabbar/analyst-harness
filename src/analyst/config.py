@@ -14,9 +14,15 @@ class Settings(BaseSettings):
     )
 
     data_dir: Path = Path("var")
+    api_token: SecretStr | None = Field(None, min_length=24, repr=False)
+    gmail_client_file: Path | None = None
+    gmail_polling: bool = False
+    gmail_sending: bool = False
+    gmail_auto_reply: bool = False
     gmail_mailbox: str = "analyst.harness@gmail.com"
     max_artifact_bytes: PositiveInt = 16 * 1024 * 1024
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["terminal", "json"] = "terminal"
     langsmith_tracing: bool = Field(True, validation_alias="LANGSMITH_TRACING")
     langsmith_api_key: SecretStr | None = Field(
         None, validation_alias="LANGSMITH_API_KEY", repr=False
@@ -43,3 +49,9 @@ class Settings(BaseSettings):
     gemini_model: str = Field(
         default="gemini-3.1-flash-lite", pattern=r"^gemini-[a-zA-Z0-9.-]+$"
     )
+
+    @property
+    def model_configured(self) -> bool:
+        return bool(
+            self.gemini_api_key and self.gemini_api_key.get_secret_value().strip()
+        )

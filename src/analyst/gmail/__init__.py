@@ -1,1 +1,1 @@
-"""Read-only inbox discovery. Discovered messages are untrusted."""
+"""Approved email intake, analysis and opt-in private replies."""

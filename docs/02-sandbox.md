@@ -9,14 +9,7 @@ We wrote two scripts to answer the same question. How many tickets did we receiv
 - [total.py](../examples/total.py) uses pandas to add the values in the count column.
 - [total.sql](../examples/total.sql) uses DuckDB to add the same values with SQL.
 
-After you [build the Docker image](../README.md#run-the-sandbox), use the IDs from [Phase 1](01-foundation.md) in the same PowerShell window.
-
-~~~powershell
-uv run analyst execute $inputRecord.run_id $inputRecord.artifact_id examples/total.py
-uv run analyst execute $inputRecord.run_id $inputRecord.artifact_id examples/total.sql
-~~~
-
-Each command creates an **attempt**. An attempt is one execution of one script. The two attempts share the same input file.
+[The Docker tests](../tests/test_docker.py) pass each script and the input ID to [ExecutionService](../src/analyst/sandbox/service.py). Each execution creates an **attempt**. The HTTP API never accepts an arbitrary script or local filesystem path. In the web workflow, generated code requires `allow_code: true`.
 
 ## 2. Prepare a temporary workspace
 
@@ -60,7 +53,7 @@ Both paths write a table to `/work/result.parquet`. Parquet is a file format tha
 
 The runner sends the file size and the file contents to the host. The host checks the size and the markers at both ends of the file. It then removes the container and saves the output as a **candidate**. A candidate is a result that still needs review.
 
-The command prints three fields.
+The execution service returns three fields.
 
 | Field | Meaning |
 |---|---|
@@ -68,7 +61,7 @@ The command prints three fields.
 | `duration_ms` | How long the attempt took in milliseconds |
 | `candidate_id` | The filename to look for in `var/artifacts/` |
 
-The [attempts table](../src/analyst/storage/migrations/002_attempts.sql) links the result to the input and script. A failed attempt records an error code. The run can still show pending because the CLI updates each attempt separately.
+The [attempts table](../src/analyst/storage/migrations/002_attempts.sql) links the result to the input and script. A failed attempt records an error code.
 
 ## Why does the result need review?
 

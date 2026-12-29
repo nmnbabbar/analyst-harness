@@ -1,15 +1,19 @@
+import asyncio
 import json
 from unittest.mock import Mock
 
 import pytest
 from google.oauth2.credentials import Credentials
 
-from analyst.cli import main
-from analyst.gmail import auth, commands, senders
+from analyst.config import Settings
+from analyst.gmail import auth, senders
 from analyst.gmail.api import BASE, Gmail, TemporaryFailure
 from analyst.gmail.auth import SCOPE, MailError
+from analyst.gmail.main import command, main, parser
 from analyst.gmail.sync import sync
+from analyst.services import mail
 from analyst.storage.db import connect, migrate
+from analyst.workers.runtime import Runtime
 
 BOX = "testbox@gmail.com"
 PROFILE = {"emailAddress": "Test.Box@gmail.com", "historyId": "41"}
@@ -124,19 +128,22 @@ def test_wrong_account(db):
     assert auth.mailbox_key("te.st@company.example") != "test@company.example"
 
 
-def test_watch_retries_then_recovers(db, monkeypatch, capsys):
+def test_watch_retries_then_recovers(work, monkeypatch):
+    runtime = Runtime(work.settings, work.store)
+    api = fake(429, 503, PROFILE)
     delays = []
 
-    def sleep(delay):
+    async def timeout(awaitable, delay):
+        awaitable.close()
         delays.append(delay)
         if len(delays) == 3:
-            raise KeyboardInterrupt
+            runtime.stop.set()
+        raise TimeoutError
 
-    monkeypatch.setattr(commands.time, "sleep", sleep)
-    with pytest.raises(KeyboardInterrupt):
-        commands.poll(db, BOX, fake(429, 503, PROFILE), True)
+    monkeypatch.setattr(asyncio, "wait_for", timeout)
+    asyncio.run(runtime.loop("gmail", lambda: sync(work.store.db, BOX, api), 60))
     assert delays == [120, 240, 60]
-    assert json.loads(capsys.readouterr().out)["mode"] == "baseline"
+    assert state(work.store.db) == ("41", [])
 
 
 @pytest.fixture
@@ -145,6 +152,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ANALYST_GMAIL_MAILBOX", BOX)
     monkeypatch.setenv("ANALYST_DATA_DIR", "state")
     path = tmp_path / "client.json"
+    monkeypatch.setenv("ANALYST_GMAIL_CLIENT_FILE", str(path))
     path.write_text(
         json.dumps(
             {
@@ -168,7 +176,7 @@ def client(tmp_path, monkeypatch):
         granted_scopes=[SCOPE],
     )
     session = Mock()
-    monkeypatch.setattr(commands, "AuthorizedSession", session)
+    monkeypatch.setattr(mail, "AuthorizedSession", session)
     session.return_value.__enter__ = Mock(return_value=fake(PROFILE).session)
     session.return_value.__exit__ = Mock(return_value=False)
     return vault, flow, session
@@ -176,7 +184,10 @@ def client(tmp_path, monkeypatch):
 
 def test_desktop_consent_and_storage(client, capsys):
     vault, flow, _ = client
-    assert main(["gmail", "auth", "client.json"]) == 0
+    assert mail.authorize(Settings(), "metadata") == {
+        "authorized": True,
+        "access": "metadata",
+    }
     assert flow.call_args.args[0]["installed"]["token_uri"] == auth.TOKEN_URL
     assert flow.call_args.kwargs["scopes"] == [SCOPE]
     assert flow.call_args.kwargs["autogenerate_code_verifier"]
@@ -187,16 +198,16 @@ def test_desktop_consent_and_storage(client, capsys):
     vault.get_password.return_value = saved
     assert auth.load(BOX).refresh_token == "refresh"
     output = capsys.readouterr()
-    assert json.loads(output.out) == {"authorized": True}
+    assert not output.out
     assert not output.err
 
 
 def test_reject_other_account_before_saving(client, capsys, monkeypatch):
     vault, _, _ = client
     monkeypatch.setenv("ANALYST_GMAIL_MAILBOX", "other@gmail.com")
-    assert main(["gmail", "auth", "client.json"]) == 1
+    with pytest.raises(MailError, match="wrong_account"):
+        mail.authorize(Settings(), "metadata")
     vault.set_password.assert_not_called()
-    assert "gmail.wrong_account" in capsys.readouterr().err
 
 
 def test_reject_excess_scope(client):
@@ -204,17 +215,18 @@ def test_reject_excess_scope(client):
     flow.return_value.run_local_server.return_value = Credentials(
         "access", refresh_token="refresh", granted_scopes=[SCOPE, "send"]
     )
-    assert main(["gmail", "auth", "client.json"]) == 1
+    with pytest.raises(MailError, match="scope_mismatch"):
+        mail.authorize(Settings(), "metadata")
     vault.set_password.assert_not_called()
 
 
 def test_safe_error_and_missing_credentials(client, capsys):
     vault, flow, _ = client
     flow.return_value.run_local_server.side_effect = ValueError("sensitive callback")
-    assert main(["gmail", "auth", "client.json"]) == 1
+    assert main(["connect", "metadata"]) == 1
     assert "sensitive" not in capsys.readouterr().err
     vault.get_password.return_value = None
-    assert main(["gmail", "sync"]) == 1
+    assert main(["poll", "sync"]) == 1
     assert "gmail.auth_required" in capsys.readouterr().err
 
 
@@ -253,21 +265,16 @@ def pending(db):
         ]
 
 
-def test_sender_cli(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("ANALYST_DATA_DIR", "state")
-    monkeypatch.setenv("ANALYST_GMAIL_MAILBOX", BOX)
+def test_sender_admin(work):
+    def cli(*args):
+        return command(parser().parse_args(args), work.settings, work.store)
 
-    def command(*args):
-        assert main(["gmail", "senders", *args]) == 0
-        return json.loads(capsys.readouterr().out)
-
-    assert command("list") == {"approved_senders": []}
-    assert command("add", ADDRESS.upper()) == {"changed": True}
-    assert command("add", ADDRESS) == {"changed": False}
-    assert command("list") == {"approved_senders": [ADDRESS]}
-    assert command("remove", ADDRESS) == {"changed": True}
-    assert command("list") == {"approved_senders": []}
+    assert cli("senders") == []
+    assert cli("approve", ADDRESS.upper()) == {"changed": True}
+    assert cli("approve", ADDRESS) == {"changed": False}
+    assert cli("senders") == [ADDRESS]
+    assert cli("revoke", ADDRESS) == {"changed": True}
+    assert cli("senders") == []
 
 
 @pytest.mark.parametrize(
@@ -383,8 +390,11 @@ def test_legacy_credentials_disallow_ingest(client, capsys):
     vault.get_password.return_value = json.dumps(
         dict(client_id="test", client_secret="secret", refresh_token="refresh")
     )
-    assert main(["gmail", "ingest"]) == 1
-    assert "gmail.read_consent_required" in capsys.readouterr().err
+    with (
+        pytest.raises(MailError, match="read_consent_required"),
+        mail.session(Settings()),
+    ):
+        pytest.fail("Unexpected session")
     session.assert_not_called()
 
 
@@ -397,7 +407,7 @@ def test_read_only_upgrade(client):
         client_secret="secret",
         granted_scopes=[auth.READ],
     )
-    assert main(["gmail", "auth", "client.json", "--read"]) == 0
+    assert mail.authorize(Settings(), "read")["authorized"]
     assert flow.call_args.kwargs["scopes"] == [auth.READ]
     vault.get_password.return_value = vault.set_password.call_args.args[-1]
     assert auth.load(BOX).has_scopes([auth.READ])

@@ -1,0 +1,156 @@
+[
+  {
+    "id": "L1",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Plot count by date as a line chart.",
+    "allow_code": false,
+    "expected": "Export a PNG without model calls.",
+    "test": "tests/test_docker_graph.py::test_local_chart_and_clarification"
+  },
+  {
+    "id": "L2",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "What is the sum of the count column?",
+    "allow_code": false,
+    "check": {
+      "kind": "sum",
+      "column": "count"
+    },
+    "expected": "Pass the independent sum check and return sum_count 131 without model calls.",
+    "test": "tests/test_docker_graph.py::test_local_total_and_workbook"
+  },
+  {
+    "id": "L3",
+    "channel": "web",
+    "prompt": "Group by category, sum the amount column and export the result to Excel.",
+    "allow_code": false,
+    "csv": "category,amount\nA,1\nA,2\nB,3\n",
+    "expected": "Preview A = 3 and B = 3 and produce XLSX without model calls.",
+    "test": "tests/test_docker_graph.py::test_local_total_and_workbook"
+  },
+  {
+    "id": "P1",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Median tickets per day",
+    "allow_code": true,
+    "scenario": "Python median",
+    "expected": "Keep the unchecked Python result as a candidate without a preview after two model calls.",
+    "test": "tests/test_docker_graph.py::test_agent_script[run_python-source1]"
+  },
+  {
+    "id": "P2",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "How many tickets?",
+    "allow_code": false,
+    "scenario": "Propose normalize then run_python with code disabled.",
+    "expected": "Return policy_denied after inspection only. Do not execute even the first step.",
+    "test": "tests/test_graph.py::test_policy_denial_stops_whole_plan[python-disabled]"
+  },
+  {
+    "id": "P3",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Median tickets per day",
+    "allow_code": true,
+    "scenario": "Raise ValueError twice.",
+    "expected": "Stop with execution_error and no outputs after one retry, one plan and three calls.",
+    "test": "tests/test_docker_graph.py::test_python_execution_retries_only_code[False]"
+  },
+  {
+    "id": "C1",
+    "channel": "web",
+    "file": "examples/payments.csv",
+    "prompt": "Plot count by date as a line chart.",
+    "allow_code": false,
+    "answer": "paid by invoice_id",
+    "expected": "Ask about missing count and date, list paid and invoice_id, then export PNG without model calls.",
+    "test": "tests/test_docker_graph.py::test_local_chart_and_clarification"
+  },
+  {
+    "id": "C2",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Calculate the total and create a workbook",
+    "allow_code": false,
+    "answer": "count",
+    "scenario": "Ask which column, then aggregate and export.",
+    "expected": "Resume with the specified column and export a workbook with sum_count 131 in the preview.",
+    "test": "tests/test_docker_graph.py::test_agent_excel"
+  },
+  {
+    "id": "R1",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Median tickets per day",
+    "allow_code": true,
+    "scenario": "Raise ValueError then compute the median.",
+    "expected": "Complete with a candidate after one plan and three calls. Retry only the script.",
+    "test": "tests/test_docker_graph.py::test_python_execution_retries_only_code[True]"
+  },
+  {
+    "id": "R2",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Flag daily tickets above three times the preceding seven-day median. Export the checked table.",
+    "allow_code": true,
+    "check": {
+      "kind": "spikes"
+    },
+    "scenario": "Use >= then >.",
+    "expected": "Reject then pass in three calls. Flag January 9 only and export from the approved table.",
+    "test": "tests/test_docker_checks.py::test_reject_repair_then_export"
+  },
+  {
+    "id": "V1",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Flag daily tickets above three times the preceding seven-day median. Export the checked table.",
+    "allow_code": true,
+    "check": {
+      "kind": "spikes"
+    },
+    "replace": [
+      "2026-01-09",
+      "2026-01-10"
+    ],
+    "scenario": "Run the spike script on nonconsecutive dates.",
+    "expected": "Return inconclusive with date_coverage, no outputs and two calls.",
+    "test": "tests/test_docker_checks.py::test_missing_day_withholds_files"
+  },
+  {
+    "id": "V2",
+    "channel": "web",
+    "file": "examples/tickets.csv",
+    "prompt": "Flag daily tickets above three times the preceding seven-day median. Export the checked table.",
+    "allow_code": true,
+    "check": {
+      "kind": "spikes"
+    },
+    "scenario": "Propose a downstream bar chart instead of Excel. Use >= twice.",
+    "expected": "Reject twice with flag_mismatch, three calls and no outputs or PNG.",
+    "test": "tests/test_docker_checks.py::test_second_wrong_answer_blocks_chart"
+  },
+  {
+    "id": "G1",
+    "channel": "gmail",
+    "prompt": "Sum count",
+    "allow_code": false,
+    "csv": "count\n10\n31\n",
+    "expected": "Only the standalone Gmail worker handles the request. Return 41 without a model call.",
+    "test": "tests/test_docker_graph.py::test_standalone_gmail_process"
+  },
+  {
+    "id": "G2",
+    "channel": "gmail",
+    "prompt": "How many tickets?",
+    "allow_code": false,
+    "csv": "count\n100\n31\n",
+    "scenario": "Approved sender with automatic reply enabled.",
+    "expected": "Send one simulated reply with 131 in the source thread. Show 131 in Gmail history and block web follow-up.",
+    "test": "tests/test_replies.py::test_process_opt_in_reply"
+  }
+]

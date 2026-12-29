@@ -134,15 +134,24 @@ class Gmail:
             fields="id,threadId,labelIds,payload(headers)",
         )
 
-    def sent_matches(self, reply_id: str) -> list[dict]:
+    def sent_matches(self, thread: str, reply_id: str) -> list[dict]:
+        # Gmail may replace the RFC Message-ID. Look only in the original thread.
         data = self._get(
-            "messages",
-            labelIds="SENT",
-            q="rfc822msgid:" + reply_id.strip("<>"),
-            maxResults="2",
-            fields="messages(id,threadId)",
+            "threads/" + identifier(thread),
+            format="metadata",
+            metadataHeaders=["X-Analyst-Reply-ID", "Message-ID"],
+            fields="messages(id,threadId,labelIds,payload(headers))",
         )
-        return data.get("messages", [])
+        return [
+            m
+            for m in data.get("messages", [])
+            if "SENT" in m.get("labelIds", [])
+            and any(
+                h["name"].lower() in {"x-analyst-reply-id", "message-id"}
+                and h["value"].strip() == reply_id
+                for h in m.get("payload", {}).get("headers", [])
+            )
+        ]
 
     def send_reply(self, thread: str, raw: str) -> dict:
         # Never retry a POST on uncertain transport or server errors.

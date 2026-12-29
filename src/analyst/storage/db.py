@@ -19,7 +19,7 @@ def connect(path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def migrate(path: Path) -> None:
-    """Apply ordered SQL files atomically. Migration scripts contain DDL only."""
+    """Apply ordered SQL files atomically. Scripts must leave transaction control to the caller."""
     path.parent.mkdir(parents=True, exist_ok=True)
     scripts = sorted(MIGRATIONS.glob("*.sql"))
     with connect(path) as db:

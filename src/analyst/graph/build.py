@@ -3,6 +3,7 @@
 from langgraph.graph import END, START, StateGraph
 
 from analyst.graph.nodes import Workflow, reserve, wait_for_answer
+from analyst.graph.progress import observed, observed_route
 from analyst.graph.state import State, remaining
 from analyst.models.base import Model
 from analyst.sandbox.service import ExecutionService
@@ -30,7 +31,7 @@ def route(state: State) -> str:
             return END
 
 
-def build(service: ExecutionService, model: Model, saver):
+def build(service: ExecutionService, model: Model | None, saver, notify=None):
     flow = Workflow(service, model)
     graph = StateGraph(State)
     graph.add_edge(START, "inspect")
@@ -41,13 +42,19 @@ def build(service: ExecutionService, model: Model, saver):
         ("execute", flow.execute),
         ("check", flow.check),
     ):
-        graph.add_node(name, node)
+        graph.add_node(name, observed(name, node, notify) if notify else node)
         graph.add_conditional_edges(name, route)
     graph.add_node("clarify", wait_for_answer)
     graph.add_edge("clarify", "reserve_plan")
-    for name, target in (("reserve_plan", "plan"), ("reserve_code", "prepare")):
-        graph.add_node(name, reserve)
-        graph.add_conditional_edges(
-            name, lambda s: s["status"] == "failed", {True: END, False: target}
-        )
+    graph.add_node(
+        "reserve_plan",
+        observed_route(flow.reserve_plan, notify) if notify else flow.reserve_plan,
+    )
+    graph.add_conditional_edges(
+        "reserve_plan", lambda s: "plan" if s["status"] == "planning" else route(s)
+    )
+    graph.add_node("reserve_code", reserve)
+    graph.add_conditional_edges(
+        "reserve_code", lambda s: s["status"] == "failed", {True: END, False: "prepare"}
+    )
     return graph.compile(checkpointer=saver)

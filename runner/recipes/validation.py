@@ -176,6 +176,8 @@ def expected_scalar(values, operation):
             return sum(numbers)
         case "mean":
             return sum(numbers) / len(numbers)
+        case "median":
+            return median(numbers)
         case "min":
             return min(numbers)
         case "max":

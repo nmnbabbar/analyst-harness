@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from analyst.checks.evidence import decode
+from analyst.checks.evidence import Evidence, decode
 from analyst.checks.policy import Rule
 from analyst.checks.records import CheckRecord
 from analyst.contracts.execution import ExecutionRequest
@@ -41,6 +41,37 @@ def stage(
     )
 
 
+def saved_check(
+    store: ArtifactStore, request: ExecutionRequest, candidate: UUID, rule: Rule
+):
+    with connect(store.db) as db:
+        row = db.execute(
+            "SELECT * FROM checks WHERE attempt_id=?", (str(request.attempt_id),)
+        ).fetchone()
+    if not row:
+        return None
+    if (
+        row["run_id"] != str(request.run_id)
+        or row["source_id"] != str(request.input_ids[0])
+        or row["candidate_id"] != str(candidate)
+        or row["version"] != 1
+        or Rule.model_validate_json(row["rule_json"]) != rule
+    ):
+        raise StorageError("Saved check does not match the request")
+    if row["verdict"] != "pass":
+        return row["reason"] or "validator_unavailable", None
+    approved = store.verify(request.run_id, UUID(row["approved_id"]))
+    if approved.kind != "verified" or approved.file_type != "parquet":
+        raise StorageError("Missing approved table")
+    evidence = Evidence.model_validate_json(row["evidence_json"])
+    return None, {
+        "artifact_id": row["approved_id"],
+        "check_id": row["check_id"],
+        "candidate": False,
+        "columns": evidence.summary.columns,
+    }
+
+
 async def verify(
     service: ExecutionService, request: ExecutionRequest, candidate: UUID, rule: Rule
 ):
@@ -50,6 +81,9 @@ async def verify(
         with TemporaryDirectory(dir=store.db.parent) as temp:
             folder = Path(temp).resolve()
             stage(store, request, candidate, rule, folder)
+            saved = saved_check(store, request, candidate, rule)
+            if saved is not None:
+                return saved
             reply = await service.provider.execute(folder, 30, limit + HEADER_ALLOWANCE)
         reason, evidence, table = decode(reply, rule, limit)
     except (SandboxError, OSError, ValueError, RecursionError):

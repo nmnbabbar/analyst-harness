@@ -1,4 +1,4 @@
-"""Join checkpoint state to verified local previews for CLI and HTML reports."""
+"""Join checkpoint state to verified local previews for API and HTML reports."""
 
 from sqlite3 import Connection
 from uuid import UUID

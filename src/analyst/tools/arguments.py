@@ -26,7 +26,7 @@ class Duplicates(Table):
 
 class Aggregate(Table):
     column: Column
-    operation: Literal["sum", "mean", "min", "max", "count"]
+    operation: Literal["sum", "mean", "median", "min", "max", "count"]
     group_by: list[Column] = Field(default_factory=list, max_length=8)
 
 

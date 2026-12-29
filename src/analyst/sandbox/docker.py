@@ -3,7 +3,8 @@
 import asyncio
 from contextlib import suppress
 from pathlib import Path
-from uuid import uuid4
+
+from analyst.sandbox import containers
 
 IMAGE = "analyst-sandbox:phase5"
 
@@ -49,13 +50,20 @@ async def control(*args: str) -> None:
 
 
 class DockerSandbox:
+    def __init__(self, path: Path | None = None, run: str | None = None):
+        self.path = path if run else None
+        self.run = run
+
     async def execute(self, directory: Path, seconds: int, limit: int) -> bytes:
-        name = f"analyst-{uuid4().hex}"
+        token = containers.reserve(self.path, self.run)
+        name = f"analyst-{token}"
         # The only host mount is a read-only copy of the authorized inputs.
         options = (
             "create",
             "--name",
             name,
+            "--label",
+            f"{containers.LABEL}={token}",
             "--pull=never",
             "--network=none",
             "--read-only",
@@ -87,6 +95,7 @@ class DockerSandbox:
                 )
         finally:
             await control("rm", "--force", name)
+            containers.release(self.path, token)
 
     async def _collect(self, name: str, limit: int, *, recipe: bool) -> bytes:
         proc = await asyncio.create_subprocess_exec(

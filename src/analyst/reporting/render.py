@@ -80,6 +80,7 @@ def scalar_report(rule, facts):
     label = {
         "sum": "Sum",
         "mean": "Mean",
+        "median": "Median",
         "min": "Minimum",
         "max": "Maximum",
         "count": "Nonblank count",
@@ -95,7 +96,7 @@ def scalar_report(rule, facts):
 def render(result: dict) -> str:
     checks = result.get("checks", [])
     if not result.get("rule") or result["status"] not in {"completed", "failed"}:
-        raise StorageError("A report requires a finished run with --check")
+        raise StorageError("A report requires a finished run with a calculation check")
     passed = (
         result["status"] == "completed" and checks and checks[-1]["verdict"] == "pass"
     )

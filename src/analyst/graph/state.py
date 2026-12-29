@@ -10,16 +10,19 @@ MAX_FILES = 8
 class State(TypedDict, total=False):
     run_id: str
     request: str
+    history: list[dict[str, str]]
     allow_code: bool
     rule: dict | None
     candidate_id: str | None
     inputs: dict[str, str]
     profiles: dict[str, dict]
     question: str | None
+    scope_fallback: bool
     answer: str | None
     calls: int
     repaired: bool
     error: str | None
+    validation_errors: list[dict]
     revisions: list[dict]
     completed: list[dict]
     pending: dict | None

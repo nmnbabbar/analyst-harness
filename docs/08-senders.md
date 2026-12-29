@@ -6,19 +6,9 @@ Suppose two people email the dedicated inbox after setup. Only one sender has ap
 
 ## Manage the list
 
-Run these commands locally with your own sender address in place of the example.
+Use the [Gmail commands](19-architecture.md#gmail-commands). Run `uv run python -m analyst.gmail.main approve tester@example.org`, substituting the exact approved address. Check `uv run python -m analyst.gmail.main senders`. The next poll checks this list.
 
-~~~powershell
-uv run --locked analyst gmail senders add tester@example.org
-uv run --locked analyst gmail senders list
-uv run --locked analyst gmail sync
-~~~
-
-To revoke access and cancel that sender's pending requests, run
-
-~~~powershell
-uv run --locked analyst gmail senders remove tester@example.org
-~~~
+To revoke access, run `uv run python -m analyst.gmail.main revoke tester@example.org`. This cancels that sender's pending requests and prevents dispatch of staged or queued work.
 
 The list starts empty in a new database. Google OAuth test users receive no automatic approval. No email or model action can edit the list. Repeating an add preserves the original approval time. Use the exact address. Gmail capitalization is ignored, but dots and plus tags remain distinct. Wildcards, groups and the connected mailbox itself are rejected.
 

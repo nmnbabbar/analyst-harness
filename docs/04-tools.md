@@ -8,20 +8,7 @@ In Phase 3, we wrote a reusable function called `aggregate()`. You give it a col
 
 ## Where does the AI fit?
 
-With `analyst tool`, you choose the settings in PowerShell. With [Phase 4](05-agent.md), you can use `analyst ask` and let Gemini choose them.
-
-~~~text
-Manual      You choose aggregate, count, sum
-                       |
-                       v
-            Check the request on your computer
-                       |
-                       v
-            Read the CSV and add the numbers in Docker
-                       |
-                       v
-            Save the table and show 131 in PowerShell
-~~~
+In the [agent workflow](05-agent.md), Gemini proposes a tool and its arguments. The application validates them against the registry before starting a container. [Recipe tests](../tests/test_recipes.py) call the execution service directly with fixed arguments.
 
 A **tool** is an operation the application offers. A **recipe** is the Python code that performs a built-in operation inside Docker. This explains the two folders you see in the editor.
 
@@ -34,29 +21,11 @@ A **tool** is an operation the application offers. A **recipe** is the Python co
 
 ### 1. You choose what to calculate
 
-After [building the current image](../README.md#run-the-sandbox), run these commands from the project folder.
-
-~~~powershell
-$file = uv run analyst ingest examples/tickets.csv | ConvertFrom-Json
-$total = uv run analyst tool aggregate $file.run_id $file.artifact_id --arg column=count --arg operation=sum | ConvertFrom-Json
-$total.summary.preview
-~~~
-
-The first command saves a copy of the CSV. The second asks for a calculation on that copy. The last line shows the answer.
-
-| Part of the command | Meaning |
-|---|---|
-| `aggregate` | Calculate one summary value, or one value per group. |
-| `$file.run_id` | Which analysis are we working on? |
-| `$file.artifact_id` | Which saved file should we read? |
-| `column=count` | Read the column named **count**. Each cell holds one day's ticket total. |
-| `operation=sum` | Add the values in that column. |
-
-**Why use sum when the column is called count?** The file has nine rows. The operation `count` would return **9** because it counts filled cells. The operation `sum` returns **131** because it adds their values. Both commands can run successfully. The future agent must choose the one that answers your question.
+Send the question “Sum the count column” with [tickets.csv](../examples/tickets.csv) using the [web API](12-api.md). The expected plan uses `aggregate` with `data0` as its input. The expected output is one row with `sum_count = 131`.
 
 ### 2. The application checks your request
 
-[cli.py](../src/analyst/cli.py) receives the command and calls [commands.py](../src/analyst/tools/commands.py). Its `parameters()` function turns the two settings into a Python dictionary.
+The [planner](../src/analyst/graph/planning.py) checks the arguments in the proposed plan. For the ticket total they are
 
 ~~~python
 {"column": "count", "operation": "sum"}
@@ -125,13 +94,13 @@ The function returns a table with one column, `sum_count`, and one row, `131`. I
 
 [results.py](../src/analyst/tools/results.py) receives those bytes on your computer. Its `unpack()` function separates the preview from the file and checks the size and file markers. This is why both files exist. One writes the file inside Docker. The other checks what came back.
 
-[artifacts.py](../src/analyst/storage/artifacts.py) saves the file and gives it a new ID. PowerShell gets both the ID and the preview.
+[artifacts.py](../src/analyst/storage/artifacts.py) saves the file and gives it a new ID. The results API returns both the ID and the preview.
 
 | Value | What it points to |
 |---|---|
-| `$file.artifact_id` | The original nine daily counts |
-| `$total.artifact_id` | The new one-row table with the total |
-| `$total.summary.preview` | A small view of the result, here `sum_count = 131` |
+| `data0` | The original nine daily counts |
+| `outputs[0].artifact_id` | The new one-row table with the total |
+| `outputs[0].preview` | A small view of the result, here `sum_count = 131` |
 
 The database uses `verified` for built-in outputs that pass the file checks. These checks would still pass if we accidentally asked for the row count of 9. Checking the meaning of the answer is planned for Phase 5. Results from custom Python and SQL scripts stay in quarantine.
 
@@ -139,10 +108,7 @@ The database uses `verified` for built-in outputs that pass the file checks. The
 
 Imagine you want the total in Excel and a chart of daily activity. Which file should you give to each tool?
 
-~~~powershell
-uv run analyst tool export_excel $file.run_id $total.artifact_id --save total.xlsx
-uv run analyst tool chart $file.run_id $file.artifact_id --arg kind=line --arg x=date --arg y=count --save tickets.png
-~~~
+Ask for the total in Excel and a line chart of `count` by `date`. The plan should reference the total table for `export_excel` and `data0` for `chart`.
 
 Excel gets the **result** because you want one total. The chart gets the **original CSV** because it needs all nine dates and counts. The total alone has lost that detail. Choosing the correct input for each step is part of the future agent's job.
 
@@ -159,14 +125,7 @@ The other invoices have balances of 30 and 80. The outstanding total is **110**.
 <details>
 <summary>Run the invoice example</summary>
 
-Use the same run ID for both files. Put the invoices first. Each invoice needs a unique ID. Use one currency with up to two decimal places.
-
-~~~powershell
-$bills = uv run analyst ingest examples/invoices.csv | ConvertFrom-Json
-$payments = uv run analyst ingest examples/payments.csv --run-id $bills.run_id | ConvertFrom-Json
-$report = uv run analyst tool reconcile $bills.run_id $bills.artifact_id $payments.artifact_id --arg key=invoice_id --arg billed=billed --arg paid=paid | ConvertFrom-Json
-$report.summary.preview | Format-Table
-~~~
+Upload [invoices.csv](../examples/invoices.csv) and [payments.csv](../examples/payments.csv) to the same conversation. Select both IDs in that order and ask to reconcile invoices with payments. Each invoice needs a unique ID. Use one currency with up to two decimal places.
 
 </details>
 
@@ -179,15 +138,15 @@ $report.summary.preview | Format-Table
 | Trim spaces and remove empty rows | `normalize` | [tables.py](../runner/recipes/tables.py) |
 | Find repeated IDs | `detect_duplicates` | [tables.py](../runner/recipes/tables.py) |
 | Compare the totals for two periods | `compare_periods` | [tables.py](../runner/recipes/tables.py) |
-| Run your own Python or SQL | `run_python` or `query_files` | [Phase 2 script runner](02-sandbox.md) |
+| Run permitted generated Python or SQL | `run_python` or `query_files` | [Phase 2 script runner](02-sandbox.md) |
 
 <details>
 <summary>Settings and file limits</summary>
 
-- Run `uv run analyst tools` to see the settings. Repeat `--arg` for each grouping column or duplicate key.
-- For a workbook with several sheets, inspect it first. Then select one with `--arg sheet=Daily`. For reconciliation, normalize each selected sheet first and pass both result IDs.
+- See the [tool schemas](../src/analyst/tools/arguments.py) for settings. Grouping columns and duplicate keys are lists.
+- For a workbook with several sheets, specify a sheet in the question. For reconciliation, normalize each selected sheet first and pass both result IDs.
 - Use unique headers in the first row. The built-in reader accepts up to 100,000 data rows and 256 columns. Resolve Excel errors and supply calculated values for formula cells.
-- Normalization removes exact duplicates only with `--arg drop_duplicates=true`. Duplicate detection skips rows where a key is missing.
+- Normalization removes exact duplicates only with `drop_duplicates=true`. Duplicate detection skips rows where a key is missing.
 - A zero starting value leaves percentage change blank. Charts use 1 to 500 complete rows in input order.
 - Previews show up to five rows and twelve columns. They shorten long text to 100 characters. The complete result stays in storage.
 
@@ -211,4 +170,4 @@ To build the image and run the full suite, open PowerShell in the project folder
 
 The [current script](../scripts/verify-phase5.ps1) includes the seven original Docker cases. It saves the latest results in `var/phase5-tests.xml`. The original report remains in `var/phase3-tests.xml`.
 
-[Run the tests](../README.md#run-the-sandbox) · [Back to the project guide](README.md)
+[Run the tests](../README.md#run-locally) · [Back to the project guide](README.md)

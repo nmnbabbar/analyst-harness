@@ -1,4 +1,4 @@
-"""Run ownership across concurrent CLI processes."""
+"""Run ownership across concurrent workers."""
 
 from pathlib import Path
 

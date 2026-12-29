@@ -5,7 +5,7 @@ import binascii
 import re
 from collections.abc import Callable
 
-from analyst.gmail.files import Rejected, file_type, validate
+from analyst.contracts.files import Rejected, file_type, validate
 from analyst.graph.state import MAX_FILES
 
 TEXT_LIMIT = 64 * 1024
@@ -89,7 +89,11 @@ def _read(body: dict, fetch: Callable[[str], dict]) -> bytes:
 
 
 def extract(
-    payload: dict, fetch: Callable[[str], dict], limit: int
+    payload: dict,
+    fetch: Callable[[str], dict],
+    limit: int,
+    *,
+    allow_reply: bool = False,
 ) -> tuple[str, list[tuple[str, bytes]]]:
     plain = None
     files = []
@@ -117,7 +121,7 @@ def extract(
             raise Rejected("unsupported_part")
     if not plain:
         raise Rejected("missing_plain_text")
-    if not files:
+    if not files and not allow_reply:
         raise Rejected("missing_files")
     request = question(_read(plain, fetch))
     inputs = []

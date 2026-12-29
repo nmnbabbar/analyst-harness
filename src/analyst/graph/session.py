@@ -1,7 +1,6 @@
-"""Open SQLite for one CLI invocation. An analysis can span several processes."""
+"""Checkpoint each analysis under its persistent run identifier."""
 
 import asyncio
-from pathlib import Path
 from uuid import UUID
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -9,33 +8,13 @@ from langgraph.types import Command
 
 from analyst.config import Settings
 from analyst.graph.build import build
-from analyst.graph.state import MAX_FILES, State
+from analyst.graph.state import State
 from analyst.graph.tracing import trace_analysis
 from analyst.models.base import Model
 from analyst.reporting.results import describe
 from analyst.sandbox.service import ExecutionService
-from analyst.storage.artifacts import ArtifactStore, StorageError
+from analyst.storage.artifacts import StorageError
 from analyst.storage.runs import claim_run, finish_run, is_email_run
-
-
-def start(
-    store: ArtifactStore,
-    question: str,
-    paths: list[Path],
-    allow_code: bool,
-    rule: dict | None = None,
-) -> State:
-    if not 1 <= len(paths) <= MAX_FILES:
-        raise StorageError("Select one to eight files")
-    if rule and len(paths) != 1:
-        raise StorageError("Checks require one original table")
-    inputs = {}
-    run_id = None
-    for i, path in enumerate(paths):
-        record = store.ingest(path, run_id)
-        run_id = record.run_id
-        inputs[f"data{i}"] = str(record.artifact_id)
-    return initial_state(str(run_id), question, inputs, allow_code, rule)
 
 
 def initial_state(
@@ -67,6 +46,8 @@ async def invoke(
     initial: State | None = None,
     run_id: UUID | None = None,
     answer: str | None = None,
+    notify=None,
+    recovering: bool = False,
 ) -> dict:
     store = service.store
     thread = initial["run_id"] if initial else str(run_id)
@@ -76,15 +57,27 @@ async def invoke(
         settings = None
     with trace_analysis(settings, thread):
         async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:
-            graph = build(service, model, saver)
+            graph = build(service, model, saver, notify)
             snapshot = await graph.aget_state(config)
-            if initial is None:
+            payload = initial
+            if recovering:
+                if snapshot.values.get("run_id") != thread:
+                    raise StorageError("Missing recovery checkpoint")
+                if initial and snapshot.values.get("inputs") != initial["inputs"]:
+                    raise StorageError("Recovery inputs changed")
+                # None continues from the persisted next node. A pending human
+                # answer is consumed only if the checkpoint still requests it.
+                payload = None
+                if snapshot.interrupts and answer is not None:
+                    payload = Command(resume=answer)
+            elif initial is None:
                 if not snapshot.values:
                     raise StorageError("Unknown analysis run")
                 if answer is None:
                     return describe(store, snapshot.values)
                 if not snapshot.interrupts or snapshot.next != ("clarify",):
                     raise StorageError("This run has no pending question")
+                payload = Command(resume=answer)
             elif snapshot.values:
                 raise StorageError("This run already exists")
 
@@ -92,9 +85,12 @@ async def invoke(
             status = "failed"
             try:
                 async with asyncio.timeout(180):
-                    state = await graph.ainvoke(
-                        initial or Command(resume=answer), config, durability="sync"
-                    )
+                    if recovering and (
+                        not snapshot.next or (snapshot.interrupts and payload is None)
+                    ):
+                        state = snapshot.values
+                    else:
+                        state = await graph.ainvoke(payload, config, durability="sync")
                 result = describe(store, state)
                 status = "pending" if state["status"] == "waiting" else state["status"]
             finally:

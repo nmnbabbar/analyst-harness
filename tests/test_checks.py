@@ -207,7 +207,7 @@ def test_bad_parquet_and_columns(validate_file):
 
 @pytest.mark.parametrize(
     ("operation", "value"),
-    [("sum", 6), ("mean", 3), ("min", 1), ("max", 5), ("count", 2)],
+    [("sum", 6), ("mean", 3), ("median", 3), ("min", 1), ("max", 5), ("count", 2)],
 )
 def test_scalar_rules(validate_file, operation, value):
     rule = {"kind": operation, "column": "value"}
